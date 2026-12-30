@@ -1,22 +1,22 @@
--- fsdirect.lua — 绕过 mount table handle/objId，直接调用 FileSystemAccessor 成员函数
--- 已验证（Nora 2 真机，2026-12-13）：
+-- fsdirect.lua — call FileSystemAccessor member functions directly, bypassing the mount table handle/objId
+-- Verified (Nora 2 on-device, 2026-12-13):
 --   GetFreeSpaceSize  rc=0x0, free=31.42 MiB
 --   CreateFile        rc=0x0
---   OpenFile          rc=0x0，返回 FileAccessor*
---   FileAccessor::Write(option=1)  rc=0x0，7 MiB 大写入成功
+--   OpenFile          rc=0x0, returns FileAccessor*
+--   FileAccessor::Write(option=1)  rc=0x0, 7 MiB large write succeeded
 --   FileAccessor::GetSize          rc=0x0
 --   CreateDirectory / DeleteDirectory / GetEntryType rc=0x0
 --
--- 用法：
+-- Usage:
 --   local D = require("fsdirect")
 --   local acc = D.find_mount("save")
 --   local free = D.free_space(acc)
 --   local ok = D.create_file(acc, "/hole/commit_data", size)
 --
--- 关键：this 指针必须是 FileSystemAccessor 实例（mount.accessor），
--- 不是 mount.impl。impl 是 FileSystemServiceObjectAdapter，vtable 槽位不同。
--- DeleteFile 在 Nora 2 上返回 0xE02（InvalidPointer），暂不使用；清理可改用
--- 覆盖写 + 目录删除，或直接留给下次运行覆盖。
+-- Key: the this pointer must be a FileSystemAccessor instance (mount.accessor),
+-- not mount.impl. impl is FileSystemServiceObjectAdapter with different vtable slots.
+-- DeleteFile returns 0xE02 (InvalidPointer) on Nora 2, so it is not used; cleanup can use
+-- overwrite + directory delete, or simply leave it for the next run to overwrite.
 
 local M = {}
 
@@ -26,7 +26,7 @@ local function u64(s, off)
   return v
 end
 
--- Nora 2 SDK 偏移（文件偏移 == 运行时偏移）
+-- Nora 2 SDK offsets (file offset == runtime offset)
 local SDK_OFF = {
   CREATE_FILE        = 0x572f0,
   DELETE_FILE        = 0x573a0,
@@ -46,8 +46,8 @@ local SDK_OFF = {
   FILE_GET_SIZE      = 0x56eb0,
 }
 
--- 挂载表遍历：用 n2h 的 MEMCPY + 字符串缓冲，和 diag.lua 完全同一条稳定路径。
--- 不依赖 s2_rt（bind_n2h 在当前环境会崩），只依赖 _G.n2h。
+-- Mount table walk: uses n2h MEMCPY + string buffer, the exact same stable path as diag.lua.
+-- Does not depend on s2_rt (bind_n2h crashes in the current environment); only relies on _G.n2h.
 local function n2h()
   local N = _G.n2h
   assert(type(N) == "table", "fsdirect: _G.n2h missing")
@@ -105,13 +105,13 @@ function M.find_mount(rt_or_nil, P_or_nil, name)
   return nil
 end
 
--- 直接调用 SDK 里的 FileSystemAccessor 成员函数，this = m.accessor
+-- Call FileSystemAccessor member functions in the SDK directly, this = m.accessor
 local function call_acc(rt_or_nil, m, off, a1, a2, a3, a4)
   local N = n2h()
   return N.call_deep(N.sdk_base + off, m.accessor, a1 or 0, a2 or 0, a3 or 0, a4 or 0)
 end
 
--- GetFreeSpaceSize: 返回字节数，失败返回 -1
+-- GetFreeSpaceSize: returns the byte count, or -1 on failure
 function M.free_space(rt, m)
   local N = n2h()
   local buf = pin(string.rep("\0", 0x400))

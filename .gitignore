@@ -1,4 +1,4 @@
-# macOS / 临时文件
+# macOS / temporary files
 .DS_Store
 ._*
 
@@ -6,7 +6,7 @@
 __pycache__/
 *.pyc
 
-# 本地测试产物（上传状态、原始日志、测试日志）
+# Local test artifacts (upload state, raw logs, test log)
 tools/.upload_state.json
 tools/raw_logs/
 tools/test_log.md

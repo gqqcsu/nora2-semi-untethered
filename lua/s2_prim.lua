@@ -22,15 +22,15 @@ local tbl_concat = table.concat
 -- 1. Verified Nora 2 Native Offsets (MAIN & nnSdk)
 -- ---------------------------------------------------------------------------
 M.OFFSETS = {
-    -- Nora 2 (《皇女与野良猫2》Demo 010012900d38a000) — 2026-12-12 dump 核验
-    -- 地址均为模块内文件偏移（image base = 0），由 .dynsym + 反汇编逐条确认。
+    -- Nora 2 (Demo 010012900d38a000) — verified against the 2026-12-12 dump
+    -- All addresses are file offsets within the module (image base = 0), confirmed one by one via .dynsym + disassembly.
     MAIN = {
         MALLOC          = 0x228FE0,
         FREE            = 0x229040,
         G_LOAD_X0       = 0x076780,
         G_LOAD_X19      = 0x01EEE8,
         G_CALL3_VOID    = 0x0B6970,
-        G_CALL2         = 0x0B6970,   -- Nora 2 无独立 2 参 gadget；G_CALL3_VOID 已清零 x3/x4，可直接用
+        G_CALL2         = 0x0B6970,   -- Nora 2 has no standalone 2-arg gadget; G_CALL3_VOID already zeroes x3/x4, so it can be used directly
         G_STORE_X0_X19  = 0x066970,
         G_PEEK_X0_X19   = 0x1463C8,
         G_LOAD_X8_CALL5 = 0x22391C,
@@ -48,28 +48,28 @@ M.OFFSETS = {
         OS_GET_PRIO         = 0x0AD7F0,
         OS_CHANGE_PRIO      = 0x0AD790,   -- nn::os::ChangeThreadPriority(ThreadType*, int)
         THREAD_IMPL_GET_PRIORITY = 0xB3DC0, -- ThreadManagerImplByHorizon::GetCurrentPriority
-        OS_YIELD            = 0x0AD7F0,   -- 占位：Nora 2 未确认 YieldThread 导出，链内未使用
+        OS_YIELD            = 0x0AD7F0,   -- placeholder: Nora 2 YieldThread export not confirmed; unused by the chain
         OS_SLEEP            = 0x0D96D4,   -- svcSleepThread (#0x0B)
         TRY_WAIT_THREAD     = nil,        -- PLACEHOLDER: true handle-based wrapper not located
-        AVAILABLE_CORES     = 0x0AD7F0,   -- 占位：链内未使用
+        AVAILABLE_CORES     = 0x0AD7F0,   -- placeholder: unused by the chain
         OS_GET_THREAD_ID    = 0x0D97F4,   -- svcGetThreadId (#0x25)
         OS_TICK             = 0x0ADAB0,
         OS_TICK_FREQ        = 0x0ADAC0,
-        PTHREAD_SETPRIO     = 0x47B784,   -- 占位：链内未使用
+        PTHREAD_SETPRIO     = 0x47B784,   -- placeholder: unused by the chain
         PTHREAD_CREATE      = 0x47B784,
         PTHREAD_EXIT        = 0x47B780,
         PTHREAD_JOIN        = 0x47B790,
-        PTHREAD_ATTR_INIT   = 0x47B784,   -- 占位：链内未使用
-        PTHREAD_ATTR_DESTROY= 0x47B784,   -- 占位：链内未使用
-        PTHREAD_SETAFFINITY = 0x47B784,   -- 占位：链内未使用
+        PTHREAD_ATTR_INIT   = 0x47B784,   -- placeholder: unused by the chain
+        PTHREAD_ATTR_DESTROY= 0x47B784,   -- placeholder: unused by the chain
+        PTHREAD_SETAFFINITY = 0x47B784,   -- placeholder: unused by the chain
         GET_TLS             = 0x0BFEA0,   -- mrs x0,tpidrro_el0; ret
-        IPC_DISPATCHER      = 0x0BFEA0,   -- 占位：链内未使用
+        IPC_DISPATCHER      = 0x0BFEA0,   -- placeholder: unused by the chain
         SM_GET_SERVICE      = 0x0C0780,
         SVC_SET_MEM_PERM    = 0x0D966C,   -- svc #0x02
         SVC_QUERY_MEM       = 0x0D968C,   -- svcQueryMemory: str x1,[sp,#-0x10]!; svc #6; ... ret
         SVC_EXIT_THREAD     = 0x0D96CC,   -- svc #0x0A
         SVC_SLEEP_THREAD    = 0x0D96D4,   -- svc #0x0B
-        EVENT_SYSCALL_SCAN  = 0x0D96D4,   -- 占位：链内未使用
+        EVENT_SYSCALL_SCAN  = 0x0D96D4,   -- placeholder: unused by the chain
         SVC_SIGNAL_EVENT    = 0x0D972C,   -- svc #0x11 (handle-based)
         SVC_CLEAR_EVENT     = 0x0D9734,   -- svc #0x12 (handle-based)
         SVC_CLOSE_HANDLE    = 0x0D9764,   -- svc #0x16
@@ -88,7 +88,7 @@ M.OFFSETS = {
         LONGJMP             = 0x477EA4,
         MOUNT_TABLE_HEAD    = 0xB166F0,
         FS_PROXY_SINGLETON  = 0xB16900,
-        APP_SM_HANDLE_SLOT  = 0xB1CF38,   -- Nora 2 GetServiceHandle 从 [0xB1CF38] 读 SM 客户端指针
+        APP_SM_HANDLE_SLOT  = 0xB1CF38,   -- Nora 2 GetServiceHandle reads the SM client pointer from [0xB1CF38]
     }
 }
 

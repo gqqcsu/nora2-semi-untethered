@@ -1626,7 +1626,7 @@ function R.run_ro_and_bootstrap(M, env)
         ctx.henProbe = hen_status_probe
 
         -- T0 baseline snapshots (before the bootstrap thread starts).
-        -- Phase 1 (加速): the RO diagnostics cost ~4.0 s on the success path
+        -- Phase 1 (faster): the RO diagnostics cost ~4.0 s on the success path
         -- (diag_ensure pid scan + diag_full base). They are now opt-in via
         -- _G.S2_KH_DIAG=true and still run automatically on bootstrap failure
         -- (late diag in the post-run block below).
@@ -1960,7 +1960,7 @@ function R.run_ro_and_bootstrap(M, env)
                 kh_log(str_format("KH: diag fb dom count=%d %s", cnt, table.concat(douts, " | ")))
             end)
         end
-        -- Phase 1 (加速): on failure, enable the RO diagnostics late so the
+        -- Phase 1 (faster): on failure, enable the RO diagnostics late so the
         -- post-run report below still has a full sample; on success only an
         -- explicit _G.S2_KH_DIAG=true keeps them enabled.
         if not bootOk and not diag.enabled and _G.S2_KH_DIAG ~= false then

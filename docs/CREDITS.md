@@ -1,58 +1,58 @@
-# 致谢、上游项目与许可（CREDITS）
+# Credits, Upstream Projects, and License (CREDITS)
 
-本项目建立在 Nintendo Switch 2 自制软件社区的研究、漏洞利用链与工具之上。几乎所有底层思路都来自下列上游项目；本仓库的工作是把这套 `ns2jb` 思路移植到 *Nora 2 Demo* 的 Artemis Engine Lua 5.1 环境，并完成 Nora 2 的偏移重标定、Stage C 适配、纯主机端帧运行器与验证工具。
+This project builds on the research, exploit chains, and tools of the Nintendo Switch 2 homebrew community. Almost all of the underlying ideas come from the upstream projects listed below; the work in this repository is porting this `ns2jb` approach to the Artemis Engine Lua 5.1 environment of *Nora 2 Demo*, along with re-baselining Nora 2 offsets, adapting Stage C, and providing a console-only frame runner and verification tools.
 
 ---
 
-## 上游项目
+## Upstream Projects
 
-- **`ns2jb`** — **pepsipu**、**kurumuz**
-  核心 `fsp-srv` 漏洞、竞态原语、signed cache 算术与 `ns2jb` 引擎（**GPL-2.0**）。
+- **`ns2jb`** — **pepsipu**, **kurumuz**
+  Core `fsp-srv` exploit, race primitives, signed cache arithmetic, and the `ns2jb` engine (**GPL-2.0**).
 - **`kaiHEN` & `libounce`** — **kurumuz** / **ouncebrew**
-  `ro_takeover`、`bootstrap.bin`、`hen` / `game` 载荷与 Switch 2 `OUN0` 自制软件工具链。
-  上游仓库：<https://github.com/ouncebrew/kaihen>
-- **`kaiHEN` 20261219.1 构建** — **SeanHeuc** fork
-  本项目实机验证使用的具体构建（含 upstream `fbe992f` 等修复）：<https://github.com/SeanHeuc/kaihen/releases/tag/20261219.1>
+  `ro_takeover`, `bootstrap.bin`, `hen` / `game` payloads, and the Switch 2 `OUN0` homebrew toolchain.
+  Upstream repo: <https://github.com/ouncebrew/kaihen>
+- **`kaiHEN` 20261219.1 build** — **SeanHeuc** fork
+  The specific build used for on-console verification in this project (including upstream `fbe992f` and other fixes): <https://github.com/SeanHeuc/kaihen/releases/tag/20261219.1>
 - **`seedsow-semi-untethered` v1.0.2** — **rushinz**
-  *Seedsow Lullaby* 的独立 Lua 5.1 移植（`inject2` / `exploita` / `s2_*` 模块结构与 `fsp-srv` 链路）；**本项目的直接移植来源**（**GPL-2.0**）。
-  上游仓库：<https://gitlab.com/rushinz/seedsow-semi-untethered>
+  Standalone Lua 5.1 port for *Seedsow Lullaby* (`inject2` / `exploita` / `s2_*` module structure and `fsp-srv` chain); **the direct porting source of this project** (**GPL-2.0**).
+  Upstream repo: <https://gitlab.com/rushinz/seedsow-semi-untethered>
 - **`CivSwitch`** — **Gezine**
-  存档 / 用户态入口点研究。
-- **`CivSwitchFS`** — **Slapah**、**ItsNerisma**（**MIT**）
-  alias 之后的 neighbor 打开、顺序句柄关闭 + 2 MiB diff，以及 domain 表 Loader 扫描架构。
-- **`CivSwitchFS-kaiHEN`** — **s8n**（**aveao**）、**Netfreak25**
-  `CivSwitchFS` + `kaiHEN` 集成（**MIT**）。
-- **`Civ-Autoloader` v1.7.0-beta** — **SeanHeuc**（内嵌 `CivSwitchFS` 1.7.0）
-  v1.1.0 提速阶段的调研参考：`fsp-srv` 确定性波引擎、alias 头覆盖波、WINDOW SCORE 诊断思路（v1.1.0 的 Stage B/C 提速方案对照该仓库设计；未直接拷贝代码）：<https://github.com/SeanHeuc/Civ-Autoloader/releases/tag/v1.7.0-beta>
+  Save / userland entry point research.
+- **`CivSwitchFS`** — **Slapah**, **ItsNerisma** (**MIT**)
+  Neighbor opening after alias, sequential handle closing + 2 MiB diff, and domain-table Loader scan architecture.
+- **`CivSwitchFS-kaiHEN`** — **s8n** (**aveao**), **Netfreak25**
+  `CivSwitchFS` + `kaiHEN` integration (**MIT**).
+- **`Civ-Autoloader` v1.7.0-beta** — **SeanHeuc** (embeds `CivSwitchFS` 1.7.0)
+  Reference for the v1.1.0 speedup work: `fsp-srv` deterministic wave engine, alias header overwrite waves, WINDOW SCORE diagnostics (the Stage B/C speedups in v1.1.0 were designed against this repository's approach; no code was copied directly): <https://github.com/SeanHeuc/Civ-Autoloader/releases/tag/v1.7.0-beta>
 - **`switch-artemis-launcher`** — **alula**
-  Artemis Engine Lua 5.1 ROP 引导与 `http.lua` 服务器（`inject2.lua` / `inject.iet` 入口链的基础）。
-- **`seedsow-fs-kaihen`** — **Malev0**、**manupear**、**McGlowSticks**、**TheCrazy8**
-  *Seedsow Lullaby* 适配、`mac2jb` Launcher 与 `fsp-srv` 调参。
+  Artemis Engine Lua 5.1 ROP bootstrap and `http.lua` server (basis of the `inject2.lua` / `inject.iet` entry chain).
+- **`seedsow-fs-kaihen`** — **Malev0**, **manupear**, **McGlowSticks**, **TheCrazy8**
+  *Seedsow Lullaby* adaptation, `mac2jb` Launcher, and `fsp-srv` tuning.
 
 ---
 
-## 本项目的改动
+## Changes in This Project
 
-- Nora 2 `sdk` / `main` 偏移整表重标定（SDK 符号、svc 桩、`.bss` 单例、8 个 main ROP gadget、`MALLOC/FREE` 等；见 [OFFSETS.md](OFFSETS.md)）。
-- 调用约定与桩差异适配（`svc #0x06` 32 位返回、`svc #0x21/#0x22` 参数顺序、`svc #0x26` 为 `svcBreak` → 改走 `pm:shell`/`pm:dmnt`）。
-- 线程 ROP 帧运行时：`create_thread_with_frame`、`longjmp` 帧切换、alias 解除映射验证。
-- `fsdirect.lua`：Nora 2 的 save 挂载无 CMIF 会话，直接读取挂载对象链。
-- Stage C：fsp-srv 运行期布局实测、7 个 FS API worker 分组与真实 KThread 句柄导出（`ThreadType+0x1B0`）、donor 暂存、gate 交换、RO 接管顺序守卫、432 字节 `BootstrapArgs` 装配、marker 驱动唤醒协议、notifier 克隆与退休、`mig:usr` 的 HEN 状态查询。
-- 纯主机端交付路径：`exploita.lua` delivery 配置块 + `s2_main` `onEnterFrame` 帧运行器（无协程、无 PC/HTTP）。
-- v1.1.0 提速：`set_pointer` 合并校验、`gate.step` 去掉无用 IPC 读、跳过恒失败的 `0x28000` 桶周期探测与冗余的 alias 重装（均带读回校验回退），按 `A` → `READY` 约 80–98 秒 → 51.7 秒（单次 attempt 命中）。
-- 工具与文档：`upload_resume.py`、`boot_watch.py`、`verify_nora.sh` 等离线门禁、`log_test.py` 测试记录与全部文档。
-
----
-
-## 开发说明（LLM 披露）
-
-本移植（Nora 2 偏移重标定、Stage C 适配、帧运行器、调试工具与文档）在开发过程中使用了 LLM（Claude）辅助编写代码、分析反汇编与整理文档；所有偏移、IPC/ROP 缓冲、守卫与最终链均在实机 Switch 2 上验证。静态分析使用 Ghidra 12.2（经 REA 7.1.0 调用）。测试与验收记录见 [TESTING.md](TESTING.md)。
+- Complete re-baselining of Nora 2 `sdk` / `main` offsets (SDK symbols, svc stubs, `.bss` singletons, 8 main ROP gadgets, `MALLOC/FREE`, etc.; see [OFFSETS.md](OFFSETS.md)).
+- Adaptation to calling convention and stub differences (`svc #0x06` 32-bit return, `svc #0x21/#0x22` argument order, `svc #0x26` being `svcBreak` → switched to `pm:shell`/`pm:dmnt`).
+- Thread ROP frame runtime: `create_thread_with_frame`, `longjmp` frame switching, alias unmap verification.
+- `fsdirect.lua`: Nora 2's `save` mount has no CMIF session, so the mount object chain is read directly.
+- Stage C: measured fsp-srv runtime layout, grouping of the 7 FS API workers and export of real KThread handles (`ThreadType+0x1B0`), donor staging, gate exchange, RO takeover ordering guard, 432-byte `BootstrapArgs` assembly, marker-driven wake protocol, notifier cloning and retirement, and HEN status query via `mig:usr`.
+- Console-only delivery path: `exploita.lua` delivery config block + `s2_main` `onEnterFrame` frame runner (no coroutines, no PC/HTTP).
+- v1.1.0 speedups: merged verification in `set_pointer`, removal of useless IPC reads in `gate.step`, skipping the always-failing `0x28000` bucket period probe and redundant alias reinstallation (both with readback-verified fallback), reducing `A` → `READY` from ~80–98 s to 51.7 s (single-attempt hit).
+- Tools and documentation: `upload_resume.py`, `boot_watch.py`, `verify_nora.sh` and other offline gates, `log_test.py` test logs, and all documentation.
 
 ---
 
-## 许可
+## Development Note (LLM Disclosure)
 
-本项目以 **GNU General Public License v2.0** 发布（见仓库根目录 [`LICENSE`](../LICENSE)），与上游 `ns2jb`、`seedsow-fs-kaihen`、`seedsow-semi-untethered` 兼容。
+LLM (Claude) assistance was used during the development of this port (Nora 2 offset re-baselining, Stage C adaptation, frame runner, debugging tools, and documentation) for writing code, analyzing disassembly, and organizing documentation; all offsets, IPC/ROP buffers, guards, and the final chain were verified on an actual Switch 2 console. Static analysis used Ghidra 12.2 (invoked via REA 7.1.0). Testing and acceptance records are in [TESTING.md](TESTING.md).
+
+---
+
+## License
+
+This project is released under the **GNU General Public License v2.0** (see [`LICENSE`](../LICENSE) in the repository root), compatible with upstream `ns2jb`, `seedsow-fs-kaihen`, and `seedsow-semi-untethered`.
 
 ### CivSwitchFS MIT License Notice (ItsNerisma)
 
@@ -82,22 +82,22 @@ SOFTWARE.
 
 ---
 
-## 发布包中的第三方文件（`release/*.zip`）
+## Third-Party Files in the Release Package (`release/*.zip`)
 
-`release/` 下的 `nora2-semi-untethered-v*.zip` 是 JKSV 格式的存档包。为了让用户一次导入即可使用，包内**原样携带**了以下非本项目原创的文件；它们的所有权利归原作者 / 权利方所有，本项目不主张任何权利，仅作为安装本移植所必需的文件随包提供：
+The `nora2-semi-untethered-v*.zip` archives under `release/` are JKSV-format save packages. To allow a single-import setup, the following files not originally created by this project are **included as-is**; all rights to them belong to their original authors / rights holders, and this project claims no rights over them — they are bundled only as files necessary to install this port:
 
-| 文件 | 来源 | 说明 |
+| File | Source | Description |
 | --- | --- | --- |
-| `save9999.dat`、`saveg.dat`、`system.dat` | 《Nora 2 Demo》游戏原生存档 | 取自 Nora 2 Demo 的原始存档；版权归游戏权利方所有 |
-| `.nx_save_meta.bin` | JKSV 导出元数据 | 由 JKSV 导出生成，不含个人信息 |
-| `inject.iet`、`inject.lua`、`core.lua`、`http.lua` | 原版 Artemis Engine 启动器底包（与 alula 的 `switch-artemis-launcher` 同源） | 上游仓库未声明开源许可证；按原样保留并署名 |
-| `proggy.ttf` | ProggyCleanTT 字体 — Tristan Grimmer（`bluescan/proggyfonts`，MIT） | 控制台字体 |
+| `save9999.dat`, `saveg.dat`, `system.dat` | Native save data of *Nora 2 Demo* | Taken from the original save data of Nora 2 Demo; copyright belongs to the game's rights holder |
+| `.nx_save_meta.bin` | JKSV export metadata | Generated by JKSV export; contains no personal information |
+| `inject.iet`, `inject.lua`, `core.lua`, `http.lua` | Original Artemis Engine launcher base package (same origin as alula's `switch-artemis-launcher`) | Upstream repository declares no open-source license; preserved as-is with attribution |
+| `proggy.ttf` | ProggyCleanTT font by Tristan Grimmer (`bluescan/proggyfonts`, MIT) | Console font |
 
-- 本项目**不包含**游戏本体、kaiHEN 二进制（`bootstrap.bin` / `ro` / `hen` / `game`）或任何商业素材；kaiHEN 需从上游 release 自行下载（见 [INSTALL.md](INSTALL.md)）。
-- 如上述权利方对随包分发有异议，可删除对应文件后自行从合法来源补齐；本项目的自有代码（`lua/`、`tools/`、`docs/`）以 GPL-2.0 发布。
+- This project **does not include** the game itself, kaiHEN binaries (`bootstrap.bin` / `ro` / `hen` / `game`), or any commercial assets; kaiHEN must be downloaded separately from the upstream release (see [INSTALL.md](INSTALL.md)).
+- If any of the above rights holders object to distribution of these bundled files, you may delete them and obtain replacements from legitimate sources; this project's own code (`lua/`, `tools/`, `docs/`) is released under GPL-2.0.
 
 ---
 
-## 免责声明
+## Disclaimer
 
-本项目仅用于学习与研究，不提供任何游戏本体或 kaiHEN 二进制文件（`kaiHEN` 需按 [INSTALL.md](INSTALL.md) 从上游 release 自行下载放置到 SD 卡）。使用本项目产生的任何后果由使用者自行承担。
+This project is for study and research only and does not provide the game itself or any kaiHEN binaries (`kaiHEN` must be downloaded from the upstream release and placed on the SD card per [INSTALL.md](INSTALL.md)). Any consequences arising from the use of this project are the sole responsibility of the user.

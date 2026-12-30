@@ -37,7 +37,7 @@ def main():
 
     if not os.path.exists(LOG):
         with open(LOG, "w", encoding="utf-8") as fh:
-            fh.write("# Nora 2 真机测试日志\n\n```text\n")
+            fh.write("# Nora 2 on-device test log\n\n```text\n")
             fh.write(line + "\n```\n")
         return
 

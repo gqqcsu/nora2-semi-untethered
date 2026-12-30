@@ -352,7 +352,7 @@ function M._endpoint_layer(ctx, fs, rt, arena_alloc, log_fn)
         assert(r.transport == 0 and r.error == 0, "KH: ep storage write failed")
     end
 
-    -- Phase 1 (加速): one descriptor read validates the header and the new
+    -- Phase 1 (faster): one descriptor read validates the header and the new
     -- pointer together, so a pointer-changing read costs 3 storage IPCs
     -- (pointer write, combined check, data) and a same-pointer read costs 1
     -- (data only).  Semantics are unchanged; every pointer change still
