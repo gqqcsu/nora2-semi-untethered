@@ -282,6 +282,12 @@ The strict order is **terminate → start → LoadNRO** (offline guard in `tools
 
 ---
 
+## 6.x v1.4.0 Clean exit, canonical endpoint park & kaiHEN 1.0.0
+
+- **Bootstrap ABI**: kaiHEN 1.0.0 keeps `BootstrapArgs` at 432 bytes with identical field offsets, `packagePath="@Sdcard:/kaihen/bin/hen/exefs.nsp"`, `flags=0x14`, `storageId=3`, and final completion `op=10`. Bootstrap now delegates boot plugins to HEN via `TakeBootPlugins` (HEN cmd 26) when HEN 1.0.0 runs it; HEN protocol version is 15.
+- **Endpoint retained on success (clean retire)**: HEN's `GameArm` and `LayeredFsHeapChannel` use `MemoryWriter::RetainedStorage` over `input.memory.storage` (`candidateHandle`), `pointer_offset = dataEntryOffset + 0x20` and `data_offset = dataOffset` for subsequent R-launch gate/memory work. Therefore on verified `READY` the loader parks the pointer at canonical `ep.array` (`owner` count stays 0, `owner` header intact), commits save write-through and leaves handles/endpoint live — instead of invalidating offset 0 or writing 16×`0x42` into it (that legacy behavior is retained only when `_G.S2_KH_CLEAN_RETIRE ~= true`).
+- **Auto-close (press-`A` delivery path only by default)**: `request_clean_exit` verifies the machine-code signatures of `sdk+0x1E7010` (`nn::oe::ExitApplication`) and `sdk+0xF1260` (`ISelfController::_nn_sf_sync_ExitEv`, cmd 0, returns Result without `AbortImpl`) and checks `g_Interfaces` (`sdk+0xB0C410` → `+0x3A8` `selfController`, `vptr+0x20 == sdk+0xF1260`). It then calls `0xF1260` on a separate `nn::os` child thread (`rt.write_worker_frame` + `rt.create_thread_with_frame`). Non-zero result returns to Lua (child parks in `SleepThread`, never blocks main thread in join); `0` lets AM close the process normally. Skipped unless bootstrap pthread exit is confirmed via non-blocking `svcWaitSynchronization` on its KThread handle, `apiWorkerHandleFree == false`, clean retire succeeded and `_G.S2_KH_NO_CLOSE ~= true`.
+
 ## 7. Stage D: After `READY` (R-Launch → hbmenu)
 
 At `READY`, the HEN process (PID around `213`) is resident and LayeredFS is `phase=10 Ready` (binding table installed, e.g. `0x2dc680b000`), with no saved policy (`policy_ready_=false`).

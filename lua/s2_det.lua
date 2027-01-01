@@ -1001,6 +1001,18 @@ function D.attach(M)
         end
         emit(aim.format_regime_gate_lines(level, target, {logOnly = true}))
         local eval = aim.regime_gate_eval(level, target)
+        -- Optional freshness gate (Civ-Autoloader regime precondition, default
+        -- off): refuse attempts when starting counter[3] is above the verified
+        -- band instead of burning 3 short waves on a dirty heap.
+        if _G.S2_REGIME_GATE_ENFORCE == true then
+            local high = tonumber(_G.S2_REGIME_BAND_HIGH_C3) or tonumber(aim.REGIME_BAND_HIGH_C3) or 0x4c000
+            if level > high then
+                emit({string.format("REGIME GATE ENFORCE: level=0x%x > band high 0x%x", level, high),
+                    "Hard power off 15s before retrying; no attempts started on a non-fresh heap."})
+                return {ok = false, enforceBlocked = true, logOnly = false,
+                    level = level, target = target, inBand = false}
+            end
+        end
         return {ok = true, logOnly = true, level = level, target = target,
             inBand = eval.inBand == true, pagesAbove = eval.pagesAbove}
     end

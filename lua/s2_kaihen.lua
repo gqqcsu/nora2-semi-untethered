@@ -28,7 +28,36 @@ M.SD_MANIFEST = {
     programs = {path = "/switch/ounceshell/ounceshell.nro", optional = true},
     lib = {path = "/kaihen/lib/libounce.so.1", optional = true},
     sysjson = {path = "/kaihen/system.json", optional = true},
+    attach = {path = "/kaihen/bin/attach/subsdk", optional = true},
+    creport = {path = "/kaihen/bin/creport/rtld", optional = true},
+    hpak = {path = "/switch/hpak.nro", optional = true},
 }
+
+-- Canonical first (Civ-Autoloader 1.7.8), then README legacy path, then the
+-- official 1.0.0 release zip's root bootstrap.bin dropped straight on SD root.
+M.BOOTSTRAP_CANDIDATES = {
+    "/kaihen/bin/bootstrap.bin",
+    "/kaihen/bootstrap.bin",
+    "/bootstrap.bin",
+}
+
+-- Pure FNV-1a 32-bit fingerprint (matches Civ-Autoloader autoloader-donor.mjs).
+-- 32-bit multiplication by 0x01000193 is done in 16-bit limbs so every partial
+-- product stays well below 2^53 in Lua 5.1 doubles.
+function M.fnv1a32_hex(str)
+    local h = 0x811c9dc5
+    local n = #str
+    for i = 1, n do
+        h = P.bxor32(h, str_byte(str, i))
+        local lo = h % 65536
+        local hi = math.floor(h / 65536)
+        local new_lo = lo * 0x0193
+        local carry = math.floor(new_lo / 65536)
+        local new_hi = (hi * 0x0193 + lo * 0x0100 + carry) % 65536
+        h = new_hi * 65536 + (new_lo % 65536)
+    end
+    return str_format("%08x", h)
+end
 
 -- Read-only Stage C preflight.  It never writes kernel/endpoint state and never
 -- renames/moves SD files; it only validates the promoted state exported by Stage B
@@ -129,7 +158,7 @@ function M.preflight(rt, fs, log_fn)
         log("PREFLIGHT: SD open failed: " .. tostring(err_sd))
         return {ok = false, reason = "sd-open-failed"}
     end
-    local boot_candidates = {"/kaihen/bin/bootstrap.bin", "/kaihen/bootstrap.bin"}
+    local boot_candidates = M.BOOTSTRAP_CANDIDATES
     local boot_found = nil
     for _, path in ipairs(boot_candidates) do
         local e = fs.ipc_get_entry_type(sdh, path, 0x301)
@@ -312,6 +341,132 @@ function M.build_bootstrap_args(spec)
     buf = P.put_u32(buf, 404, spec.loaderCopyHandle or 0)
 
     return buf
+end
+
+-- ---------------------------------------------------------------------------
+-- Clean application exit (Civ-Autoloader 1.7.5+ nn::oe::ExitApplication)
+-- Nora 2 SDK (base/unpacked/sdk.bin) verified offsets:
+--   0x1E7010  nn::oe::ExitApplication(void): locks 0xB53F50 mutex, calls
+--             nn::am::GetSelfController() (0xECD40), calls vtable+0x20 =
+--             ISelfController::Exit (0xF1260); on non-zero Result calls
+--             nn::diag::detail::AbortImpl, on 0 sleeps forever until AM kills us.
+--   0xF1260   ISelfController::_nn_sf_sync_ExitEv: calls Process(core+8, cmd=0),
+--             returns the u32 Result in w0 and NEVER calls AbortImpl on failure.
+--   0xB0C410  pointer slot to nn::am::g_Interfaces ([ptr + 0x3A8] = selfController).
+-- Calling 0xF1260 directly on a child thread avoids AbortImpl on failure: a
+-- non-zero result comes back to Lua, which joins the child and leaves the
+-- game open for manual close. On result == 0 the child sleeps forever while
+-- AM cleanly terminates the game process.
+-- ---------------------------------------------------------------------------
+M.CLEAN_EXIT_OFFSETS = {
+    exit_application = 0x1E7010,
+    exit_app_sig     = "f30f1ef8fd7b01a9fd430091684b0090",
+    exit_wrapper     = 0x0F1260,
+    exit_wrap_sig    = "fd7bbfa9fd03009100200091",
+    interfaces_slot  = 0xB0C410,
+    self_offset      = 0x3A8,
+}
+
+-- Pure precheck verdict for offline tests (takes a byte-reader callback).
+function M.clean_exit_precheck_pure(sdk, read_bytes, read_u64)
+    if type(sdk) ~= "number" or sdk <= 0x100000 or sdk >= 281474976710656 then
+        return false, "implausible sdk base"
+    end
+    local eo = M.CLEAN_EXIT_OFFSETS
+    local b1 = read_bytes(sdk + eo.exit_application, #P.unhex(eo.exit_app_sig))
+    if b1 ~= P.unhex(eo.exit_app_sig) then
+        return false, "ExitApplication signature mismatch"
+    end
+    local b2 = read_bytes(sdk + eo.exit_wrapper, #P.unhex(eo.exit_wrap_sig))
+    if b2 ~= P.unhex(eo.exit_wrap_sig) then
+        return false, "ISelfController::Exit wrapper signature mismatch"
+    end
+    local g_int = read_u64(sdk + eo.interfaces_slot)
+    if not g_int or g_int <= 0x100000 or g_int >= 281474976710656 then
+        return false, "g_Interfaces pointer not initialized"
+    end
+    local self_ptr = read_u64(g_int + eo.self_offset)
+    if not self_ptr or self_ptr <= 0x100000 or self_ptr >= 281474976710656 then
+        return false, "GetSelfController cache not initialized"
+    end
+    local vptr = read_u64(self_ptr)
+    if not vptr or vptr < sdk or vptr >= sdk + 0x2000000 then
+        return false, "selfController vtable outside sdk"
+    end
+    local exit_slot = read_u64(vptr + 0x20)
+    if exit_slot ~= (sdk + eo.exit_wrapper) then
+        return false, "selfController vtable+0x20 is not Exit wrapper"
+    end
+    return true, self_ptr, exit_slot
+end
+
+function M.clean_exit_precheck(rt)
+    local sdk = rt.SDK
+    return M.clean_exit_precheck_pure(sdk, function(a, n) return rt.rd(a, n) end,
+        function(a) return rt.rd_u64(a) end)
+end
+
+-- Invokes ISelfController::Exit on an nn::os child thread; returns true when
+-- the Exit IPC succeeded (AM is terminating this process now). Never joins a
+-- thread that may still be blocked in IPC/sleep.
+function M.request_clean_exit(rt, log_fn)
+    local function log(m) if log_fn then log_fn(m) end end
+    local ok_pre, a, b = M.clean_exit_precheck(rt)
+    if not ok_pre then
+        log("CLEAN EXIT skipped by precheck: " .. tostring(a))
+        return false, tostring(a)
+    end
+    local self_ptr, exit_fn = a, b
+    log(str_format("CLEAN EXIT precheck ok self=0x%x Exit=0x%x; sending ISelfController::Exit (cmd 0)",
+        self_ptr, exit_fn))
+    local frame = rt.alloc_page(0x10000, false)
+    if not frame or frame == 0 then
+        return false, "alloc page for exit frame failed"
+    end
+    local built = rt.write_worker_frame(frame, 0x10000, {
+        {fn = exit_fn, args = {self_ptr, 0, 0, 0}},
+        -- Reached only after Exit returned (accepted or failed). Keep the
+        -- child thread parked for 1 hour so AM can terminate the process
+        -- without touching a torn-down stack; joined below on failure.
+        {fn = rt.SDK + P.OFFSETS.SDK.SVC_SLEEP_THREAD, args = {3600000000000, 0, 0, 0}},
+    }, nil, rt.SDK + P.OFFSETS.SDK.SVC_EXIT_THREAD)
+    local th = rt.create_thread_with_frame(frame, 0x20000)
+    if not th or th == 0 then
+        rt.free_raw(frame)
+        return false, "create exit thread failed"
+    end
+    local logical = built.proof.logicalResultIndices
+    local cell0 = frame + built.proof.resultsOffset + (logical[1] or 0) * 8
+    local cell1 = frame + built.proof.resultsOffset + (logical[2] or 1) * 8
+    local deadline = rt.now_ms() + 3000
+    local res0 = nil
+    while rt.now_ms() < deadline do
+        local c1 = rt.rd(cell1, 8)
+        if c1 ~= P.SENTINEL_BYTES then
+            res0 = P.u64(rt.rd(cell0, 8), 0)
+            break
+        end
+        rt.wait_ms(10)
+    end
+    if res0 == 0 then
+        -- AM accepted Exit and is closing the game. Stay in a benign loop so
+        -- Lua never touches handles belonging to a dying process. Normally AM
+        -- terminates the process in well under 1 s.
+        local exit_deadline = rt.now_ms() + 10000
+        while rt.now_ms() < exit_deadline do
+            rt.wait_ms(200)
+        end
+        log("CLEAN EXIT: Exit accepted (Result=0) but process still alive after 10s; close Nora 2 manually")
+        return false, "exit-accepted-but-process-still-alive"
+    end
+    -- Non-zero result or timeout: child thread is either already in the 1 h
+    -- sleep (non-zero res0) or stuck in IPC. Never block main thread in join.
+    if res0 ~= nil then
+        log(str_format("CLEAN EXIT: ISelfController::Exit returned Result=0x%x; close Nora 2 manually", res0))
+        return false, str_format("Exit returned 0x%x", res0)
+    end
+    log("CLEAN EXIT: no response within 3000ms (thread left parked); close Nora 2 manually")
+    return false, "Exit timed out"
 end
 
 -- ---------------------------------------------------------------------------
@@ -630,8 +785,13 @@ function M.run_kaihen(rt, fs, log_fn)
 
         -- Primary path first; the legacy /kaihen/bootstrap.bin satisfies it only when absent.
         local function resolve_bootstrap()
-            M.SD_MANIFEST.bootstrap.path = (not has_entry("/kaihen/bin/bootstrap.bin", 1)
-                and has_entry("/kaihen/bootstrap.bin", 1)) and "/kaihen/bootstrap.bin" or "/kaihen/bin/bootstrap.bin"
+            for _, p in ipairs(M.BOOTSTRAP_CANDIDATES) do
+                if has_entry(p, 1) then
+                    M.SD_MANIFEST.bootstrap.path = p
+                    return
+                end
+            end
+            M.SD_MANIFEST.bootstrap.path = M.BOOTSTRAP_CANDIDATES[1]
         end
 
         -- Fast path: a complete layout must never enter the relocator below.
@@ -640,7 +800,21 @@ function M.run_kaihen(rt, fs, log_fn)
         for _, item in pairs(M.SD_MANIFEST) do
             if not item.optional and not has_entry(item.path) then pre_missing = pre_missing + 1 end
         end
-        if pre_missing == 0 then kh_log("SD manifest verified"); return end
+        local function log_version_fingerprint()
+            pcall(function()
+                local ver = "unknown"
+                if has_entry("/kaihen/system.json", 1) then
+                    local s = sd_read_file(sdh, "/kaihen/system.json", 0x10000).str
+                    ver = s:match('"version"%s*:%s*"([^"]+)"') or "unparsed"
+                end
+                ctx.kaihenVersion = ver
+                local bp = M.SD_MANIFEST.bootstrap.path
+                local bs = sd_read_file(sdh, bp, 0x100000)
+                kh_log(str_format("SD bootstrap=%s size=%d fnv=%s system.json=%s",
+                    bp, #bs.str, M.fnv1a32_hex(bs.str), ver))
+            end)
+        end
+        if pre_missing == 0 then log_version_fingerprint(); kh_log("SD manifest verified"); return end
 
         local rel_sources = {
             bootstrap = "bootstrap.bin",
@@ -708,6 +882,7 @@ function M.run_kaihen(rt, fs, log_fn)
             table.sort(req_missing)
             error("KH: required SD files missing: " .. tbl_concat(req_missing, ", "))
         end
+        log_version_fingerprint()
         kh_log("SD manifest verified")
     end
 
@@ -989,6 +1164,23 @@ function M.run_kaihen(rt, fs, log_fn)
         read_fs                     = read_fs,
         write_fs_unverified         = write_fs_unverified,
         compare_write_fs            = compare_write_fs,
+        set_retained_pointer_fn     = function(target_addr)
+            local pbuf = arena_alloc(0x1000)
+            rt.wr(pbuf, P.u64s(target_addr))
+            local r = fs.ipc_storage_write(ctx.candidateHandle, ep.dataEntryOffset + 0x20, pbuf, 8)
+            assert(r.transport == 0 and r.error == 0, "canonical pointer write failed")
+            -- Read the pointer field via direct storage offset so readback does NOT
+            -- move the pointer away from target_addr.
+            local ok_rb, back = pcall(function()
+                local rb_buf = arena_alloc(0x1000)
+                local rr = fs.ipc_storage_read(ctx.candidateHandle, ep.dataEntryOffset, 0x30, rb_buf)
+                assert(rr.transport == 0 and rr.error == 0, "canonical pointer read failed")
+                return rt.rd(rb_buf, 0x30)
+            end)
+            assert(ok_rb and #back == 0x30 and P.u64(back, 0x20) == target_addr,
+                "KH: canonical pointer readback differs")
+            ep.pointer = target_addr
+        end,
         export_handle               = export_handle,
         verify_and_relocate_sd      = verify_and_relocate_sd,
         arm_endpoint                = arm_endpoint,

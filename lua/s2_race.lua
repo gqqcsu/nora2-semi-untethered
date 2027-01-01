@@ -234,6 +234,10 @@ function M.create_config(attempt_idx, opts)
                     cfg.FIELD_MINIMUM_CACHE_HELD = 0x600
                     cfg.EXPECTED_COPY_TRIGGER = 0x2eec02
                     cfg.MAX_COPY_WAVES_PER_STEP = 3
+                    if _G.S2_MAX_COPY_WAVES_PER_STEP ~= nil then
+                        local ov = math_floor(tonumber(_G.S2_MAX_COPY_WAVES_PER_STEP) or 0)
+                        if ov >= 1 and ov <= 20 then cfg.MAX_COPY_WAVES_PER_STEP = ov end
+                    end
                 end
             end
         end

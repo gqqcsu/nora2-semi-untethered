@@ -605,8 +605,11 @@ function S.attach(M)
         local retirement_required = (alias_res ~= nil and alias_res.candidateCacheNeedsRetirement == true)
             or (alias_res == nil and candidate_open)
 
+        local commit_unconfirmed = (campaign_state and campaign_state.copyCommitUnconfirmed == true)
         if not promoted_ok and candidate_open then
-            if not workers_safe or retained_active then
+            if commit_unconfirmed then
+                safe_to_retry = false
+            elseif not workers_safe or retained_active then
                 safe_to_retry = false
                 cache_retirement_unverified = retirement_required
             elseif retirement_required then
@@ -681,6 +684,11 @@ function S.attach(M)
         -- only a hard reboot clears a possibly displaced descriptor.
         if campaign_state and campaign_state.detStopUnsafe then
             log("SHOT: non-short verdict stops the session; hard reboot required")
+            safe_to_retry = false
+        end
+
+        if commit_unconfirmed then
+            log("CLEANUP: commit-not-confirmed; leaving dirty file and alias untouched. Hard reboot required.")
             safe_to_retry = false
         end
 

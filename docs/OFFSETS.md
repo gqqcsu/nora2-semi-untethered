@@ -214,3 +214,17 @@ FileSystemServiceObjectAdapter:
 - `ThreadType` fields written: `+0x40` state (StartThread sets 3), `+0x41` alias active, `+0x44` user priority, `+0x48/+0x50` raw / alias stack, `+0x58` stack size, `+0x60` user argument, `+0x68` user entry.
 - `CreateAliasStackUnsafe` failure → `AbortImpl` (the process aborts directly, matching the observed "connection reset with no output" symptom).
 - `WaitThread` discards the result of `UnmapAliasStack`; therefore `s2_rt` uses `svcQueryMemory` to verify that the alias region has been unmapped.
+
+### 5.4 `nn::oe` / `ISelfController` clean-exit offsets (v1.4.0, `base/unpacked/sdk.bin`)
+
+All offsets below were verified against `base/unpacked/sdk.bin` (SHA-256 `b06131ed67d820da6edc34b6495b3fa1fe03145991309f19777df21627feb052`) via MOD0 `dynamic` → `.dynsym` / `DT_JMPREL` and disassembly (`otool -tv`):
+
+| Name | Offset | Evidence |
+| --- | --- | --- |
+| `nn::oe::ExitApplication` (`_ZN2nn2oe15ExitApplicationEv`) | `0x1E7010` | `.dynsym` index 9214, size 0x68; first 16 B `f30f1ef8fd7b01a9fd430091684b0090`. Calls `GetSelfController` → `vptr+0x20`, on non-zero Result calls `AbortImpl` (`0x4BEC60`), on `0` loops `SleepThread`. |
+| `ISelfController` CMIF `Exit` wrapper (`CmifProxyImpl<ISelfController...>::_nn_sf_sync_ExitEv`) | `0x0F1260` | `.dynsym` size 0x20; first 12 B `fd7bbfa9fd03009100200091`. `add x0,#0x8; mov w1,#0; bl Process` → returns u32 `Result` in `w0` (never calls `AbortImpl` on non-zero). |
+| `nn::am::GetSelfController` (`_ZN2nn2am17GetSelfControllerEv`) | `0x0ECD40` | Reads `[ [sdk+0xB0C410] + 0x3A8 ]`. |
+| `g_Interfaces` pointer slot (`_ZN2nn2am12g_InterfacesE`) | `0xB0C410` | `JMPREL` GOT of PLT `0x4C8EA0` symbol index 7535, `SHN` 16. |
+| `selfController` field in `g_Interfaces` | `+0x3A8` | `ldr x19,[x8,#0x3a8]` at `0xECD54`. |
+| `ISelfController::Exit` slot in `selfController` vtable | `vptr+0x20` | `ldr x8,[x0]; ldr x8,[x8,#0x20]; blr x8` at `0x1E7030–0x1E7038` → `sdk+0xF1260`. |
+| `__nnmusl_CreateThread` `ThreadType*` layout | `pthread_t` == `ThreadType*`, handle at `+0x1B8` | `0x4BA064` calls `nn::os::CreateThread(x24, ...)` with `x24` stored to `*out`; `ThreadManager::CreateThread` writes kernel handle at `[ThreadType+0x1B8]` (`0xB3A80`). |

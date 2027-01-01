@@ -109,6 +109,7 @@ function R.run_ro_and_bootstrap(M, env)
     local open_notifier         = env.open_notifier
     local open_pm_sessions      = env.open_pm_sessions
     local copy_loader_and_open_codefs = env.copy_loader_and_open_codefs
+    local set_retained_pointer_fn     = env.set_retained_pointer_fn
 
     local function cancel_api_workers()
         if ctx.apiWorkerHandleFree then return false end
@@ -193,7 +194,10 @@ function R.run_ro_and_bootstrap(M, env)
             rt.SDK + P.OFFSETS.SDK.SVC_SIGNAL_EVENT, g.event.write, 0, 0, 0, 0))
         assert(signal_rc == 0,
             string.format("KH: SignalEvent failed (%s) rc=0x%x", tostring(reason), signal_rc))
-        rt.wait_ms(25)
+        local gate_hold = tonumber(_G.S2_KH_WAKE_GATE_HOLD_MS) or 25
+        if gate_hold < 1 then gate_hold = 1 end
+        if gate_hold > 100 then gate_hold = 100 end
+        rt.wait_ms(gate_hold)
         local clear_rc = P.u32_norm(rt.N.call_deep(
             rt.SDK + P.OFFSETS.SDK.SVC_CLEAR_EVENT, g.event.read, 0, 0, 0, 0))
         assert(clear_rc == 0,
@@ -464,7 +468,7 @@ function R.run_ro_and_bootstrap(M, env)
                     pending_polls = pending_polls + 1
                     if worker_done() then break end
                     assert(rt.now_ms() < deadline, "KH: PM launch timed out waiting for Loader")
-                    rt.wait_ms(20)
+                    rt.wait_ms((_G.S2_KH_FAST_POLL == true) and 5 or 20)
                 end
                 pending_wait_ms = pending_wait_ms + (rt.now_ms() - t_pw0)
                 if worker_done() then break end
@@ -563,7 +567,7 @@ function R.run_ro_and_bootstrap(M, env)
             if rt.now_ms() >= worker_deadline then
                 error("KH: PM launch worker did not finish after gate restore")
             end
-            rt.wait_ms(25)
+            rt.wait_ms((_G.S2_KH_FAST_POLL == true) and 5 or 25)
         end
         local join_rc = rt.join_thread(w_thread)
         assert(join_rc == 0, "KH: pm-launch worker join failed rc=" .. tostring(join_rc))
@@ -606,7 +610,7 @@ function R.run_ro_and_bootstrap(M, env)
         local start_deadline = rt.now_ms() + 180000
         while rt.rd(start_frame + start_built.proof.resultOffset, 8) == P.SENTINEL_BYTES do
             assert(rt.now_ms() < start_deadline, "KH: pm:dmnt StartProcess timed out")
-            rt.wait_ms(25)
+            rt.wait_ms((_G.S2_KH_FAST_POLL == true) and 5 or 25)
         end
         local start_send_rc = P.u32_norm(rt.rd_u64(start_frame + start_built.proof.resultOffset))
         local start_join_rc = rt.join_thread(start_thread)
@@ -617,10 +621,22 @@ function R.run_ro_and_bootstrap(M, env)
                 start_send_rc, start_rep.result or 0xFFFFFFFF))
         t2c("launch.start_new")
 
-        -- Verify Loader session handoff back to idle receive (activate.mjs:46-65)
-        local hb = read_fs(lrow.address, 0x88)
-        assert(P.u32(hb, 0x30) == lrow.receive and P.u32(hb, 0x48) == lrow.receive and P.u32(hb, 0x40) == 1,
-            "KH: Loader session handoff not idle")
+        -- Verify Loader session handoff back to idle receive (activate.mjs:46-65).
+        -- Optional brief settle (Civ-Autoloader 1.7.5 LoaderGate handoff settle):
+        -- a few-ms in-flight transition previously tripped a hard assert here
+        -- (unsafe Stage C stop), whereas polling up to 1500 ms is read-only.
+        local handoff_ok, hb = false, nil
+        local handoff_deadline = rt.now_ms() + tonumber(_G.S2_KH_HANDOFF_WAIT_MS or 1500)
+        while true do
+            hb = read_fs(lrow.address, 0x88)
+            if P.u32(hb, 0x30) == lrow.receive and P.u32(hb, 0x48) == lrow.receive and P.u32(hb, 0x40) == 1 then
+                handoff_ok = true
+                break
+            end
+            if rt.now_ms() >= handoff_deadline then break end
+            rt.wait_ms(5)
+        end
+        assert(handoff_ok, "KH: Loader session handoff not idle")
         t2c("launch.handoff")
         kh_log(str_format("original RO terminated (old=%d); replacement RO started (pid=%d)", ctx.pm.originalPid, new_pid))
     end
@@ -806,6 +822,7 @@ function R.run_ro_and_bootstrap(M, env)
         assert(load_rep.transport == 0 and load_rep.result == 0, "KH: LoadNRO failed")
         local mapped_base = P.u64(load_rep.data, 0)
         local mapped_entry = mapped_base + 0x80
+        ctx.mappedBase = mapped_base
         t2c("bs.load_nro")
 
         local args_str = M.build_bootstrap_args({
@@ -1642,6 +1659,18 @@ function R.run_ro_and_bootstrap(M, env)
         local crc = P.signed_ret(rt.N.call_deep(rt.SDK + P.OFFSETS.SDK.PTHREAD_CREATE,
             th_slot, 0, mapped_entry, args_addr, 0))
         assert(crc == 0, "KH: bootstrap pthread_create failed")
+        -- Nora 2 musl pthread_t == ThreadType* (verified __nnmusl_CreateThread
+        -- 0x4B9EE0 passes x24 as ThreadType* to nn::os::CreateThread and writes
+        -- x24 to *out). Game SDK ThreadType kernel handle is at +0x1B8.
+        ctx.bootstrapPthread = rt.rd_u64(th_slot)
+        ctx.bootstrapThreadLive = true
+        local function bootstrap_thread_exited()
+            local pt = ctx.bootstrapPthread or 0
+            if pt < 0x10000 or pt >= 281474976710656 then return false end
+            local kh = rt.rd_u32(pt + 0x1B8)
+            if kh == 0 or kh >= 0xFFFF8000 then return false end
+            return wait_zero(kh) -- SVC_WAIT_SYNC timeout=10ms, rc==0 iff exited
+        end
         t2c("bs.pthread_create")
 
         -- Poll args_addr + 408 (BootstrapOperation output). In handle-free mode
@@ -1857,19 +1886,23 @@ function R.run_ro_and_bootstrap(M, env)
         end
         kh_log(str_format("bootstrap wake pulses=%d watchSamples=%d watchTimedOut=%s",
             pulseCount, watch.samples, tostring(watchTimedOut)))
-        -- The host never joins the bootstrap thread (round 7's real-join run
-        -- hung the Lua main thread there, and round 8's watchdog already
-        -- bounds op 5..9).  Give the final instructions a short settle
-        -- window, then read the published record.
-        -- v1.3.3-opt: poll the published record instead of a fixed
-        -- 500 ms sleep; same 500 ms cap, exits as soon as op >= 10.
+        -- Non-blocking thread-exit confirmation via KThread handle (SVC_WAIT_SYNC).
+        -- Never call pthread_join on the Lua main thread (round 7 hung there):
+        -- once svcWaitSynchronization reports the KThread signaled, bootstrapMain
+        -- has already returned and can no longer touch handles/memory.
         do
-            local settle_deadline = rt.now_ms() + 500
+            local settle_deadline = rt.now_ms() + 2000
             while rt.now_ms() < settle_deadline do
-                local probe = rt.rd(args_addr + 408, 4)
-                if P.u32(probe, 0) >= 10 then break end
-                rt.wait_ms(50)
+                if bootstrap_thread_exited() then
+                    ctx.bootstrapThreadLive = false
+                    break
+                end
+                rt.wait_ms(10)
             end
+            if ctx.bootstrapThreadLive and bootstrap_thread_exited() then
+                ctx.bootstrapThreadLive = false
+            end
+            kh_log(str_format("bootstrap threadLive=%s", tostring(ctx.bootstrapThreadLive == true)))
         end
         t2c("bs.settle500")
 
@@ -1964,8 +1997,12 @@ function R.run_ro_and_bootstrap(M, env)
         -- post-run report below still has a full sample; on success only an
         -- explicit _G.S2_KH_DIAG=true keeps them enabled.
         if not bootOk and not diag.enabled and _G.S2_KH_DIAG ~= false then
-            if diag_ensure() then
-                pcall(diag_full, "post", true)
+            -- 1.7.8 freeze: skip slow RO/heap diagnostics while the bootstrap
+            -- thread may still be touching FS/RO state.
+            if ctx.bootstrapThreadLive ~= true then
+                if diag_ensure() then
+                    pcall(diag_full, "post", true)
+                end
             end
         end
         if diag.enabled then
@@ -1988,7 +2025,7 @@ function R.run_ro_and_bootstrap(M, env)
             diag.ro = 0
             diag.enabled = false
         end
-        if not bootOk and diag.okReads == 0 then
+        if not bootOk and diag.okReads == 0 and ctx.bootstrapThreadLive ~= true then
             diag_fallback_postfail()
         end
         t2c("bs.diag_term")
@@ -2061,8 +2098,25 @@ function R.run_ro_and_bootstrap(M, env)
 
     -- Execute Stage C pipeline with Stage D post-HEN alias retirement in `finally`
     local ok_chain, err_chain = pcall(function()
-        sd_evidence_snapshot()
+        -- Skip the 5-file SD evidence snapshot on the happy path unless asked:
+        -- it only diagnosed round-8/9 leftovers and cost several SD opens.
+        if _G.S2_KH_SD_EVIDENCE == true then
+            sd_evidence_snapshot()
+        end
         t2c("sd_evidence")
+        -- 1.7.8: commit save write-through up front so pure SD media errors can
+        -- still retire cleanly later without forcing a dirty-save reboot.
+        if _G.S2_KH_PRECOMMIT_SAVE == true then
+            pcall(function()
+                local smh = open_save_filesystem()
+                if smh and smh ~= 0 then
+                    local cr, tx = fs.ipc_commit(smh)
+                    rt.close_handle(smh)
+                    kh_log(str_format("PRE-SD save write-through committed tx=0x%x rc=0x%x", tx or 0, cr or 0))
+                end
+            end)
+            t2c("precommit_save")
+        end
         verify_and_relocate_sd()
         t2c("sd_manifest")
         arm_endpoint()
@@ -2111,31 +2165,75 @@ function R.run_ro_and_bootstrap(M, env)
         t2c("retire_wait")
     end)
 
-    -- Stage D: Neutralize stale heap pointers in save partition (commits e829f45 & d1846b2)
+    -- 1.7.8 live-thread freeze: if the bootstrap pthread never confirmed exit
+    -- (or Stage C failed while it might still be running), do NOT invalidate /
+    -- overwrite the cache or close donor/session handles underneath it.
+    local thread_live = (ctx.bootstrapThreadLive == true)
+    if thread_live then
+        kh_log("FREEZE: bootstrap pthread still live (or unconfirmed); skipping retire/invalidate and handle teardown")
+        kh_log("STATE IS UNSAFE - bootstrap still running; don't close game manually. Hold Power 15s, cold boot.")
+        error(err_chain or "KH: bootstrap thread still live after monitor exit")
+    end
+
+    -- Stage D cleanup:
+    -- Legacy mode (S2_KH_CLEAN_RETIRE ~= true): preserve historical invalidate +
+    -- 16x0x42 write + save commit verbatim.
+    -- Clean-retire mode (S2_KH_CLEAN_RETIRE == true, default for auto-close):
+    --   - On success (henStartup present): park endpoint pointer back at the
+    --     canonical array, verify owner count == 0, commit save write-through,
+    --     and leave HEN's live handles and endpoint alone (Civ-Autoloader 1.7.8:
+    --     "Success leaves the candidate entry clean and committed").
+    --   - On failure: close handles only after thread-live check, park pointer
+    --     if possible (no blind 0x42 write when pointer is unknown), then report.
+    local clean_retire_ok = false
     pcall(function()
         if ctx.candidateHandle and ctx.candidateHandle ~= 0 then
-            fs.ipc_storage_invalidate(ctx.candidateHandle, 0, 0x8000)
-            local rbuf = arena_alloc(0x1000)
-            rt.wr(rbuf, str_rep(str_char(0x42), 16))
-            fs.ipc_storage_write(ctx.candidateHandle, 0, rbuf, 16)
-            local smh = 0
-            if open_save_filesystem then
-                local ok_h, h = pcall(open_save_filesystem)
-                if ok_h then smh = h end
+            local ep_obj = (ctx.ep and ctx.ep.dataEntryOffset) and ctx.ep or nil
+            if _G.S2_KH_CLEAN_RETIRE == true then
+                local ok_cr, err_cr = pcall(function()
+                    if ep_obj and ep_obj.armed and set_retained_pointer_fn then
+                        set_retained_pointer_fn(ep.array)
+                    end
+                    local smh = open_save_filesystem and open_save_filesystem() or 0
+                    if smh ~= 0 then
+                        local cr, tx = fs.ipc_commit(smh)
+                        rt.close_handle(smh)
+                        kh_log(str_format("RETIRE (clean): endpoint parked at canonical array tx=0x%x rc=0x%x", tx or 0, cr or 0))
+                    else
+                        kh_log("RETIRE (clean): endpoint parked at canonical array (save fs unavailable for commit)")
+                    end
+                end)
+                if ok_cr then
+                    clean_retire_ok = true
+                else
+                    kh_log("RETIRE (clean) failed: " .. tostring(err_cr))
+                end
             else
-                local sm = fs.open_mount("save")
-                if sm and sm.handle ~= 0 then smh = sm.handle end
-            end
-            if smh ~= 0 then
-                local cr, tx = fs.ipc_commit(smh)
-                rt.close_handle(smh)
-                kh_log(str_format("RETIRE: cache invalidated + alias neutralised tx=0x%x rc=0x%x", tx or 0, cr or 0))
+                fs.ipc_storage_invalidate(ctx.candidateHandle, 0, 0x8000)
+                local rbuf = arena_alloc(0x1000)
+                rt.wr(rbuf, str_rep(str_char(0x42), 16))
+                fs.ipc_storage_write(ctx.candidateHandle, 0, rbuf, 16)
+                local smh = 0
+                if open_save_filesystem then
+                    local ok_h, h = pcall(open_save_filesystem)
+                    if ok_h then smh = h end
+                else
+                    local sm = fs.open_mount("save")
+                    if sm and sm.handle ~= 0 then smh = sm.handle end
+                end
+                if smh ~= 0 then
+                    local cr, tx = fs.ipc_commit(smh)
+                    rt.close_handle(smh)
+                    kh_log(str_format("RETIRE: cache invalidated + alias neutralised tx=0x%x rc=0x%x", tx or 0, cr or 0))
+                end
             end
         end
     end)
 
     -- Round 9: one status sample after the retire (single sample, no wait).
-    if ctx.henProbe then pcall(ctx.henProbe, "post-retire", 0) end
+    if ctx.henProbe and _G.S2_KH_POST_RETIRE_PROBE == true then
+        pcall(ctx.henProbe, "post-retire", 0)
+    end
 
     if not ctx.henStartup then
         for i = #ctx.handles, 1, -1 do
@@ -2146,7 +2244,50 @@ function R.run_ro_and_bootstrap(M, env)
     end
 
     if not ok_chain then error(err_chain) end
-    kh_log("=== READY! Close Nora 2 and hold R while launching a game ===")
+    -- Auto-close is controlled directly by S2_KH_CLEAN_EXIT (on) and
+    -- S2_KH_NO_CLOSE (off). Synchronous M.run (/eval) keeps the process alive
+    -- by temporarily setting S2_KH_NO_CLOSE unless S2_KH_EVAL_CLOSE == true.
+    local want_exit = (_G.S2_KH_CLEAN_EXIT == true) and (_G.S2_KH_NO_CLOSE ~= true)
+    -- Only the press-A frame runner closes the game automatically by default;
+    -- synchronous /eval M.run keeps the process alive so boot_watch.py can
+    if want_exit and ctx.apiWorkerHandleFree == true then
+        want_exit = false
+        kh_log("CLEAN EXIT skipped: handle-free (in-process fake worker handles) mode; close Nora 2 manually")
+    end
+    if want_exit and _G.S2_KH_CLEAN_RETIRE == true and not clean_retire_ok then
+        want_exit = false
+        kh_log("CLEAN EXIT skipped: clean endpoint/save settle not confirmed; close Nora 2 manually")
+    end
+    if want_exit and ctx.bootstrapThreadLive ~= false then
+        want_exit = false
+        kh_log("CLEAN EXIT skipped: bootstrap thread exit not confirmed")
+    end
+
+    -- Emit the canonical READY line and flush SD log BEFORE requesting Exit,
+    -- so even if AM terminates us immediately there is a complete record.
+    if want_exit then
+        kh_log("=== READY! Auto-closing Nora 2 -> HOME; hold R on a game to launch kaiHEN ===")
+    else
+        kh_log("=== READY! Close Nora 2 and hold R while launching a game ===")
+    end
+    if ctx.henStartup then ctx.henStartup.autoCloseRequested = want_exit end
+
+    if want_exit then
+        rt.wait_ms(100) -- let the final log line flush
+        -- Best-effort UnmapNro (ldr:ro cmd 1) now that the bootstrap pthread has
+        -- confirmed exit (mirrors Civ-Autoloader unloadBootstrap before exit).
+        if ctx.ro and ctx.ro.handle and ctx.mappedBase and ctx.bootstrapThreadLive == false then
+            pcall(function()
+                local u_pkt = P.u64s(0) .. P.u64s(ctx.mappedBase)
+                fs.send_packet(ctx.ro.handle, P.packet(1, u_pkt, {pid = true}), slots.pkt)
+            end)
+        end
+        local ok_ex, ex_res = M.request_clean_exit(rt, kh_log)
+        if ctx.henStartup then ctx.henStartup.autoCloseRequested = false end
+        if not ok_ex then
+            kh_log("CLEAN EXIT not completed (" .. tostring(ex_res) .. "); close Nora 2 manually and hold R")
+        end
+    end
     return ctx.henStartup
 end
 

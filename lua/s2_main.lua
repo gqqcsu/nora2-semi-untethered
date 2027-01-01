@@ -17,6 +17,34 @@ local M = {}
 local BASE_ATTEMPTS = 10
 local RETRY_PAUSE_MS = 100
 
+function M.base_attempts()
+    local v = tonumber(_G.S2_BASE_ATTEMPTS)
+    if v and v >= 1 and v <= 40 and v == math.floor(v) then
+        return math.floor(v)
+    end
+    return BASE_ATTEMPTS
+end
+
+-- 1.7.8-style concise failure classification + recovery wording (s2_main).
+local function classify_stage_c_failure(err_text)
+    local lower = tostring(err_text or ""):lower()
+    if lower:find("timeout", 1, true) or lower:find("watch deadline", 1, true) or
+       lower:find("did not finish", 1, true) or lower:find("timed out", 1, true) then
+        return "bootstrap-timeout", true
+    end
+    if lower:find("required sd files missing", 1, true) or
+       lower:find("open sd file", 1, true) or lower:find("sd manifest", 1, true) or
+       lower:find("bootstrap.bin", 1, true) then
+        return "sd-files", false
+    end
+    if lower:find("bootstrap failed", 1, true) or lower:find("bootstrap pthread", 1, true) or
+       lower:find("loadnro", 1, true) or lower:find("ldr:ro", 1, true) then
+        return "bootstrap", true
+    end
+    return "stage-c", true
+end
+M.classify_stage_c_failure = classify_stage_c_failure
+
 local function default_log(msg)
     local N = _G.n2h
     if N and N.log then
@@ -398,10 +426,10 @@ function M.run(opts)
             flush_logs(rt, fs)
             return {ok = false, regimeGate = gate_res, logs = log_lines}
         end
-        local max_attempts = opts.maxAttempts or BASE_ATTEMPTS
+        local max_attempts = opts.maxAttempts or M.base_attempts()
         -- Phase 2.4: shot loop (nil unless _G.S2_DET_WAVE and _G.S2_SHOT_LOOP).
         local shot_loop = RACE.shot_loop_init({maxAttempts = max_attempts})
-        local attempt_limit = math.floor(tonumber(max_attempts) or BASE_ATTEMPTS)
+        local attempt_limit = math.floor(tonumber(max_attempts) or M.base_attempts())
         local carried_schedule = nil
         local attempt = 1
         while attempt <= attempt_limit do
@@ -468,13 +496,26 @@ function M.run(opts)
 
     local t_ro0 = rt.now_ms()
     local kaihen_mod = load_kaihen_module(rt, fs, buf_log)
+    -- Synchronous M.run (/eval) must stay alive so the HTTP response can return;
+    -- unless caller explicitly sets _G.S2_KH_EVAL_CLOSE == true, force NO_CLOSE here.
+    local saved_no_close = _G.S2_KH_NO_CLOSE
+    if _G.S2_KH_EVAL_CLOSE ~= true then _G.S2_KH_NO_CLOSE = true end
     local ok_kh, startup_or_err = pcall(kaihen_mod.run_kaihen, rt, fs, buf_log)
+    _G.S2_KH_NO_CLOSE = saved_no_close
     local ro_ms = math.floor((rt.now_ms() - t_ro0) + 0.5)
     local total_ms = math.floor((rt.now_ms() - t_run0) + 0.5)
     buf_log(string.format("SUMMARY: Prep=%dms Race=%dms Promote=%dms ro_takeover=%dms | Total=%dms",
         prep_ms, race_ms, promote_ms, ro_ms, total_ms))
     if not ok_kh then
+        local cat, needs_power = classify_stage_c_failure(startup_or_err)
         buf_log("KAIHEN ERROR: " .. tostring(startup_or_err))
+        buf_log(string.format("DIAG: phase=kaihen kind=%s consoleBootSafety=%s",
+            cat, needs_power and "unknown-freeze-if-touched" or "media-check"))
+        if needs_power then
+            buf_log("STATE IS UNSAFE - do not continue in this process. Console/save are safe; hold Power 15s, cold boot, retry.")
+        else
+            buf_log("STOP: SD kaiHEN file layout mismatch. Console/save safe; fix SD files, hard power off 15s, cold boot.")
+        end
         flush_logs(rt, fs)
         error(startup_or_err)
     end
@@ -491,7 +532,7 @@ function M.start_frame_runner(opts)
     if M._frameRunnerActive then
         error("s2_main.start_frame_runner refused: frame runner is already active")
     end
-    local max_attempts = tonumber(opts.maxAttempts) or BASE_ATTEMPTS
+    local max_attempts = tonumber(opts.maxAttempts) or M.base_attempts()
     assert(max_attempts >= 1 and math.floor(max_attempts) == max_attempts,
         "s2_main.start_frame_runner: maxAttempts must be a positive integer")
     local skip_kaihen = opts.skipKaihen == true
@@ -826,7 +867,28 @@ function M.start_frame_runner(opts)
                 buf_log(string.format("SUMMARY: Prep=%dms Race=%dms Promote=%dms ro_takeover=%dms | Total=%dms",
                     prep_ms, race_ms, promote_ms, ro_ms, total_ms))
                 if not ok_kh then
+                    local cat, needs_power = classify_stage_c_failure(startup_or_err)
                     buf_log("KAIHEN ERROR: " .. tostring(startup_or_err))
+                    buf_log(string.format("DIAG: phase=kaihen kind=%s", cat))
+                    if needs_power then
+                        buf_log("STATE IS UNSAFE - do not close game; Console/save are safe, hold Power 15s to power off.")
+                    else
+                        buf_log("STOP: SD kaiHEN file layout mismatch; fix SD files, then hold Power 15s before retry.")
+                    end
+                end
+                -- Persist the frame-runner log to SD immediately before finishing.
+                if ok_kh then
+                    sd_log_written = true
+                    pcall(append_sd_log, rt, fs, log_lines)
+                    flush_new_lines()
+                    if startup_or_err and startup_or_err.autoCloseRequested then
+                        -- ExitApplication runs on a child thread and sleeps until
+                        -- AM kills us; normally never returns to Lua.
+                        phase = "done"
+                        M._frameRunnerActive = false
+                        _G.e:setEventHandler{ onEnterFrame = "n2h_launcher_idle" }
+                        return
+                    end
                 end
                 return finish_run()
             end

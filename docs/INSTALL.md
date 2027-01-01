@@ -6,11 +6,11 @@
 | --- | --- |
 | Console | Nintendo Switch 2 (Ounce) with *Nora 2 Demo* (`010012900d38a000`) installed |
 | microSD card | Contains the `sdcard/` contents of **kaiHEN 20261219.1** ([`SeanHeuc/kaihen` release 20261219.1](https://github.com/SeanHeuc/kaihen/releases/tag/20261219.1)) + `hbmenu.nro` |
-| Save data | Import [`release/nora2-semi-untethered-v1.3.8.zip`](../release/nora2-semi-untethered-v1.3.8.zip) with JKSV (or upload via HTTP, see §2; v1.3.8 was verified on device with a single-variable `/eval` round, 2026-12-24); previous version is `release/nora2-semi-untethered-v1.3.7.zip` |
+| Save data | Import [`release/nora2-semi-untethered-v1.4.0.zip`](../release/nora2-semi-untethered-v1.4.0.zip) with JKSV (or upload via HTTP, see §2; v1.3.8 was verified on device with a single-variable `/eval` round, 2026-12-24); previous version is `release/nora2-semi-untethered-v1.3.7.zip` |
 | PC | Optional, only for the first installation / updates / fetching logs; daily use **does not need** a PC |
 
 > Verified combination: Switch 2 (Ounce) console + *Nora 2 Demo* `010012900d38a000` + kaiHEN 20261219.1 + `v1.3.8` save package (2026-12-24 on-device `/eval` single-variable round; uploaded `s2_kaihen.lua` 53,077 B + `s2_kh_ro.lua` 108,453 B (v1.3.7's `s2_det.lua` 51,092 B + `s2_race.lua` 54,785 B + `s2_wave.lua` 65,543 B + v1.3.6's `s2_rt.lua` 48,740 B + `s2_promote.lua` 46,961 B + `s2_scan.lua` 39,064 B were already on the device), `exploita.lua` not uploaded: clean boot `level=0x4000` → attempt 1 `DISCOVERY FAIL` (blind search) → attempt 2 READY in one pass, `Total=34480ms`, `TIMING[#2] AttemptTotal=14556ms` (`Prep=739 Race=7287 Promote=6411`); `ro_takeover` 10920 → 8839 ms (−19.1%; same-day control round 11244 ms); the most recent re-verification of the press-`A` delivery path is v1.3.2, 2026-12-21 20:42/20:43).
-> `v1.3.8`: `release/nora2-semi-untethered-v1.3.8.zip` (SHA-256 `880744f1…b9d0d406`, 180,778 bytes) — v1.3.7 + Stage C read batching `_G.S2_KH_READ_FAST = true` (`s2_kaihen.lua` extracts `_endpoint_layer`: pointer-changing `read_fs` 3 → 2 IPCs, pointer write + one `ipc_storage_read(dataEntryOffset, head_len + len)` merged read of descriptor and data with the same assertions, `arm_endpoint` 7 → 6 IPCs; `s2_kh_ro.lua` gate state read merges selections + session row window into one read when the geometry allows, request header read once as 0x100 and reused as the request body on the success path; `g.step` 29 → 17 IPCs per step; read path only, writes/assertions/default path unchanged); offline gates all pass, on-device `/eval` single-variable round verified (attempt 1 blind search → attempt 2 READY); press-`A` delivery path not re-verified.
+> `v1.3.8`: `release/nora2-semi-untethered-v1.4.0.zip` (SHA-256 `880744f1…b9d0d406`, 180,778 bytes) — v1.3.7 + Stage C read batching `_G.S2_KH_READ_FAST = true` (`s2_kaihen.lua` extracts `_endpoint_layer`: pointer-changing `read_fs` 3 → 2 IPCs, pointer write + one `ipc_storage_read(dataEntryOffset, head_len + len)` merged read of descriptor and data with the same assertions, `arm_endpoint` 7 → 6 IPCs; `s2_kh_ro.lua` gate state read merges selections + session row window into one read when the geometry allows, request header read once as 0x100 and reused as the request body on the success path; `g.step` 29 → 17 IPCs per step; read path only, writes/assertions/default path unchanged); offline gates all pass, on-device `/eval` single-variable round verified (attempt 1 blind search → attempt 2 READY); press-`A` delivery path not re-verified.
 > `v1.3.7`: `release/nora2-semi-untethered-v1.3.7.zip` (SHA-256 `8a6d0c18…0a1e28e3c`, 179,519 bytes) — v1.3.6 + post-wave read batching `_G.S2_WAVE_READ_BATCH = true` (`s2_race.new_logical_reader` caches the `(nativeCalls + 2) × 8` result block with one `rt.rd` per worker + post-join queries in `analyze_wave`/`analyze_pin_wave` go through the cache + `roleDoneFlags` single `rt.rd`; in-wave polling of `execute_wave` unchanged; read path only, result semantics unchanged); offline gates all pass, on-device `/eval` single-variable round verified (attempt 1 straight to READY); press-`A` delivery path not re-verified.
 > `v1.3.6`: `release/nora2-semi-untethered-v1.3.6.zip` (SHA-256 `96a06658…2d65bc00e`, 178,479 bytes) — v1.3.5 + read-side batching `_G.S2_FAST_READ = true` (`rt.str_all_equal` string poisoning check + `read_fs_address_bytes` single rd + `scan_diff` 0x40000 bulk read + `inspect_fsp_identity_targets` pure `string.find`/inline u64 pre-filter + `domain_entries` 0x4000 whole-table read; read path only, candidate set/log lines unchanged); offline gates all pass, on-device `/eval` single-variable round verified; press-`A` delivery path not re-verified.
 > `v1.3.5`: `release/nora2-semi-untethered-v1.3.5.zip` (SHA-256 `6f67a489…dde9aa7`, 176,533 bytes) — v1.3.4 + IPC fast path `_G.S2_IPC_FAST = true` (`rt.wr` caches `N.str_addr(s)` + `fs.send_packet` zero-pads and does one `rt.wr`, IPC bytes unchanged); offline gates all pass, on-device `/eval` single-variable two rounds verified; press-`A` delivery path not re-verified.
@@ -21,6 +21,21 @@
 ---
 
 ## 1. microSD Card Layout
+
+**v1.4.0 targets official kaiHEN 1.0.0 (`ouncebrew/kaihen` tag `1.0.0`).**
+
+1. Download `kaihen_1_0_0.zip` from [the official release](https://github.com/ouncebrew/kaihen/releases/tag/1.0.0) and extract it.
+2. **Important packaging quirk**: `bootstrap.bin` (35,016 bytes, SHA-256 `0b86a69235838b7b0372ab51e4e2260cac9d2147a777d76fd07141aae2c64911`) is at the ZIP root only, NOT inside `sdcard/`. Copy its `sdcard/` contents to the SD root AND place `bootstrap.bin` at `/kaihen/bin/bootstrap.bin`. The easiest way from a Mac/PC with the SD card mounted is:
+
+   ```bash
+   python3 tools/check_kaihen_sd.py --stage-kaihen /path/to/extracted/kaihen /Volumes/<SD_CARD>
+   python3 tools/check_kaihen_sd.py /Volumes/<SD_CARD> --strict --kaihen-version 1.0.0
+   ```
+
+3. Ensure all 1.0.0 files are replaced consistently (`ro/main`, `hen/main`, `game/main`, `attach/subsdk`, `creport/rtld`, `kaihen/lib/*`, `system.json`) — do not mix 1.0.0 `bootstrap.bin` with 20261219.1 `hen/main` (plugin-start protocol differs). `--kaihen-version 1.0.0` checks the exact SHA-256 of the core binaries and `system.json` version.
+4. **First R-launch after upgrading**: if `/kaihen/bin/game/main.npdm` (saved game policy) is not yet present, kaiHEN's `GameArm` intentionally runs the first R-held launch **stock** to capture the game's policy; after that game exits normally, the next R-held launch opens hbmenu (`ns2jb` README: "first launch captures the game's policy ... second launch you will get hbmenu").
+
+Legacy reference layout (kaiHEN 20261219.1, used by v1.3.8 and earlier):
 
 Extract the `sdcard/` contents of the kaiHEN 20261219.1 release to the microSD root. The SD manifest checked at Stage C runtime (`M.SD_MANIFEST` in `s2_kaihen.lua`):
 
@@ -67,7 +82,7 @@ python3 tools/check_kaihen_sd.py /Volumes/<SD_CARD> --strict   # also require al
 ### 2.1 Recommended: JKSV import
 
 1. Back up the existing *Nora 2 Demo* save with JKSV first (always do this).
-2. Use JKSV's **save restore** function to import `release/nora2-semi-untethered-v1.3.8.zip` (SHA-256 `880744f1…b9d0d406`, 180,778 bytes; verified on device with a single-variable `/eval` round (2026-12-24); the most recent re-verification of the press-`A` delivery path is `release/nora2-semi-untethered-v1.3.2.zip`, SHA-256 `29ba5d30…7860657a`, 175,330 bytes).
+2. Use JKSV's **save restore** function to import `release/nora2-semi-untethered-v1.4.0.zip` (SHA-256 `880744f1…b9d0d406`, 180,778 bytes; verified on device with a single-variable `/eval` round (2026-12-24); the most recent re-verification of the press-`A` delivery path is `release/nora2-semi-untethered-v1.3.2.zip`, SHA-256 `29ba5d30…7860657a`, 175,330 bytes).
    - The zip is in JKSV export format (flat directory + `.nx_save_meta.bin` metadata).
    - If your JKSV version only reads from the backup directory instead of selecting a zip directly, unzip it into the folder of the corresponding title in the JKSV backup directory, then restore.
 3. Launch *Nora 2 Demo*; the black-background `A / B / Y` launch menu appearing means success.

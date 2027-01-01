@@ -771,6 +771,88 @@ do
         expl_src:find("_G.S2_KH_READ_FAST = true", 1, true) == kh_at)
 end
 
+-- v1.4.0: Civ-Autoloader v1.7.8-beta speed/reliability/clean-exit + kaiHEN 1.0.0
+do
+    local rt_src_fh = assert(io.open("s2_rt.lua", "rb"))
+    local rt_s = rt_src_fh:read("*a"); rt_src_fh:close()
+
+    check("v1.4.0 commit-not-confirmed hard stop + latch in copy header",
+        wave_src:find("commitResult           = commit_res,", 1, true) ~= nil and
+        wave_src:find('campaign_state.copyCommitUnconfirmed = true', 1, true) ~= nil and
+        wave_src:find('failureReason = "commit-not-confirmed-latched"', 1, true) ~= nil and
+        wave_src:find("wres.commitResult ~= nil and wres.commitResult ~= 0", 1, true) ~= nil)
+
+    check("v1.4.0 cleanup skips retire/dirty cleanup on commit-not-confirmed",
+        scan_src:find("campaign_state.copyCommitUnconfirmed == true", 1, true) ~= nil and
+        scan_src:find("CLEANUP: commit-not-confirmed; leaving dirty file and alias untouched.", 1, true) ~= nil)
+
+    check("v1.4.0 Stage B switches gated (base attempts / copy waves / resweep)",
+        main_src:find("function M.base_attempts()", 1, true) ~= nil and
+        main_src:find("_G.S2_BASE_ATTEMPTS", 1, true) ~= nil and
+        main_src:find("opts.maxAttempts or M.base_attempts()", 1, true) ~= nil and
+        race_src:find("_G.S2_MAX_COPY_WAVES_PER_STEP ~= nil", 1, true) ~= nil and
+        wave_src:find("_G.S2_MAX_COPY_WAVES_PER_STEP ~= nil", 1, true) ~= nil)
+
+    local pr_src_fh = assert(io.open("s2_promote.lua", "rb"))
+    local pr_src = pr_src_fh:read("*a"); pr_src_fh:close()
+    check("v1.4.0 blind resweep gated by S2_BLIND_RESWEEP (default off)",
+        pr_src:find("tonumber(_G.S2_BLIND_RESWEEP or 0)", 1, true) ~= nil and
+        pr_src:find('"resweep-" .. tostring(si)', 1, true) ~= nil and
+        pr_src:find('failureReason = "commit-not-confirmed"', 1, true) ~= nil)
+
+    check("v1.4.0 regime gate enforce switch default off",
+        det_src:find("if _G.S2_REGIME_GATE_ENFORCE == true then", 1, true) ~= nil and
+        det_src:find("enforceBlocked = true", 1, true) ~= nil)
+
+    local exit_fn_start = kh_src:find("function M.request_clean_exit(rt, log_fn)", 1, true)
+    local exit_fn_body = exit_fn_start and kh_src:sub(exit_fn_start, exit_fn_start + 3500) or ""
+    check("v1.4.0 kaiHEN 1.0.0 bootstrap paths + version/fnv + clean exit precheck",
+        kh_src:find('"/kaihen/bin/bootstrap.bin",', 1, true) ~= nil and
+        kh_src:find('"/kaihen/bootstrap.bin",', 1, true) ~= nil and
+        kh_src:find('"/bootstrap.bin",', 1, true) ~= nil and
+        kh_src:find("function M.fnv1a32_hex(str)", 1, true) ~= nil and
+        kh_src:find("SD bootstrap=%s size=%d fnv=%s system.json=%s", 1, true) ~= nil and
+        kh_src:find("function M.clean_exit_precheck_pure(", 1, true) ~= nil and
+        kh_src:find('exit_application = 0x1E7010,', 1, true) ~= nil and
+        kh_src:find('exit_wrapper     = 0x0F1260,', 1, true) ~= nil and
+        kh_src:find('exit_app_sig     = "f30f1ef8fd7b01a9fd430091684b0090"', 1, true) ~= nil and
+        exit_fn_start ~= nil and
+        -- Never call ExitApplication directly from Lua main thread via call_deep:
+        exit_fn_body:find("call_deep", 1, true) == nil)
+
+    check("v1.4.0 clean exit safety gates (fake workers, thread live, clean retire)",
+        kh_ro_src:find("ctx.apiWorkerHandleFree == true then", 1, true) ~= nil and
+        kh_ro_src:find("ctx.bootstrapThreadLive ~= false then", 1, true) ~= nil and
+        kh_ro_src:find("if thread_live then", 1, true) ~= nil and
+        kh_ro_src:find("M.request_clean_exit(rt, kh_log)", 1, true) ~= nil and
+        kh_ro_src:find("set_retained_pointer_fn(ep.array)", 1, true) ~= nil)
+
+    check("v1.4.0 donor fast cache (zero commit on verified hit) gated",
+        rt_s:find("if _G.S2_DONOR_FAST_CACHE == true and all_reused then", 1, true) ~= nil)
+
+    local v14_flags = {
+        "_G.S2_BASE_ATTEMPTS = 16",
+        "_G.S2_MAX_COPY_WAVES_PER_STEP = 6",
+        "_G.S2_BLIND_RESWEEP = 1",
+        "_G.S2_REGIME_GATE_ENFORCE = true",
+        "_G.S2_KH_CLEAN_RETIRE = true",
+        "_G.S2_KH_CLEAN_EXIT = true",
+    }
+    local ok_all = true
+    for _, entry in ipairs(autorun_entries) do
+        local fh2 = assert(io.open(entry[1], "rb"))
+        local src2 = fh2:read("*a"); fh2:close()
+        local load_pos = src2:find(entry[2], 1, true)
+        for _, flag in ipairs(v14_flags) do
+            local pos = src2:find(flag, 1, true)
+            if not (pos and load_pos and pos < load_pos) then
+                ok_all = false
+            end
+        end
+    end
+    check("delivery v1.4.0: all 3 press-A entries enable v1.4.0 flags before s2_main", ok_all)
+end
+
 -- ---------------------------------------------------------------------------
 -- 5. Summary
 -- ---------------------------------------------------------------------------

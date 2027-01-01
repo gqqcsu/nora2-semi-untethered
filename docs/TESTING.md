@@ -1,5 +1,35 @@
 # Testing and Acceptance (TESTING)
 
+---
+
+## v1.4.0: kaiHEN 1.0.0 + Civ-Autoloader v1.7.8-beta reliability/clean-exit (2027-01-01)
+
+**Status**:
+- Offline gates all pass.
+- **Verified on device 2027-01-01**: step 1 equivalent signatures/vtable precheck (`match=true`), step 2 `/eval` `stage_c_full` on kaiHEN 1.0.0 `bootstrap.bin` (with a `proto=16` `hen/main` of 286,319 B on SD — see below) reached `READY` on attempt 1 (`Total=23362ms`, `ro_takeover=8104ms`, `bootstrap threadLive=false`, `RETIRE (clean): endpoint parked at canonical array`), and `KH.request_clean_exit` on that promoted process closed Nora 2 cleanly back to HOME (8080 `ConnectionRefusedError`, ping healthy); user confirmed hold-`R` launch then opened **hbmenu**.
+- **Verified 2027-01-01 (full press-`A` delivery loop)**: after fixing an inverted `want_exit` guard (first press-`A` reached `READY` and hold-`R` opened hbmenu but stayed on the manual-close screen), re-uploaded fixed `s2_main.lua` + `s2_kh_ro.lua` in clean Y mode (`COMMIT rc=0x0`, all 14 delivery files matched), then hard power-off 15 s → power on → Nora 2 → press `A` (no PC/HTTP) → **auto-closed to HOME** → hold `R` on a game → **entered hbmenu** (user confirmed).
+
+### Offline gates run
+
+- `./tools/verify_nora.sh` → rc 0: `verify_nora_offline.lua` 157 items OK (9 new v1.4.0 assertions), `test_s2_aim` 175, `test_s2_det` 275, `test_combined_leak`, `test_fast_read` (7), `test_wave_read_batch` (3), `test_kh_read_fast` (4), `test_bootstrap_monitor`, `test_log_rotation` (20), `test_v140_upgrades.lua` (22 checks), `test_boot_watch.py` (29).
+- `python3 tools/upload_resume.py --check` (14 files), `python3 tools/test_upload_checks.py` (14 OK), `python3 tools/check_ro_takeover.py` (`RO_TAKEOVER_ORDER PASS`), `python3 -m py_compile tools/*.py`, `luac5.1 -p lua/*.lua tools/*.lua`, `verify-lua-buffers.cjs` (36 byte-for-byte checks).
+- `release/nora2-semi-untethered-v1.4.0.zip`: 25 members, 189,953 bytes, SHA-256 `32416df5f3f3d72cbb18aba0ece145d09ef1bda2558d14f23f52e7da980b4b07`; `unzip -t` OK, 19 Lua members `luac5.1 -p` OK, repo Lua members byte-identical.
+
+### Planned on-device single-variable / staged acceptance (follow red lines)
+
+0. **Prerequisite**: power off 15 s, mount SD on PC, stage & verify official kaiHEN 1.0.0 via `tools/check_kaihen_sd.py --stage-kaihen ...` + `--strict --kaihen-version 1.0.0`; import v1.4.0 save zip via JKSV (or upload changed `lua/` modules via `tools/upload_resume.py --chunk 65536 --force` for `/eval` rounds — note `exploita.lua` is last).
+1. **Y-mode `/eval` precheck (read-only)**: fresh boot (`_G.N2_SETUP == nil and _G.S2_LAST_LOG == nil`), run `require("s2_kaihen").clean_exit_precheck(require("s2_rt").bind_n2h(_G.n2h))` via `POST /eval` to confirm `ExitApplication`/`Exit` signatures and `selfController` vtable slot match on the running firmware (returns `true, self_ptr, exit_fn` expected). Read-only — does NOT exit the game.
+2. **Baseline without auto-close** (`_G.S2_KH_NO_CLOSE = true`): run `stage_c_full` via `/eval` with v1.4.0 modules. Verify:
+   - `SD manifest verified kaihenVersion=1.0.0 bootstrap=/kaihen/bin/bootstrap.bin size=35016 fnv=99fc86dd`;
+   - `donor cache hit` on second boot if applicable, `bootstrap threadLive=false` (non-blocking KThread exit confirmed);
+   - `RETIRE (clean): endpoint parked at canonical array` and `proto=15` in `hen-status` (`status(pid=... proto=15 ...)`), `lfPhase=10 Ready`;
+   - `CASE_RESULT STAGE_C_FULL ok=true`. Then hard power off 15 s.
+3. **Hold R after hard reboot**: hold `R` launching a Switch 2 game. If first launch captures policy (no hbmenu on first try), exit game normally and hold `R` a second time → expect hbmenu.
+4. **Press-`A` delivery + auto-close test** (only after step 2 passes cleanly): hard power off 15 s → power on → open Nora 2 → press `A` → wait for automatic return to HOME (expected shortly after `READY`, SD log `/kaihen/nora2_run.log` contains `CLEAN EXIT precheck ok` and the canonical `=== READY!` line). If `CLEAN EXIT skipped ...` appears on screen before exit, the safety gate reported why (e.g. `apiWorkerHandleFree` fallback or `Exit` non-zero Result — game is NOT exited and HEN is unaffected). Then hold `R` on a game → hbmenu.
+5. **Failure-safety checks (do not force on purpose unless testing recovery)**: if Stage C fails with `bootstrapThreadLive=true`, log must show `FREEZE: bootstrap pthread still live` and `STATE IS UNSAFE - bootstrap still running` (no invalidate, no handle teardown). Recover with hard power off 15 s only.
+
+
+
 This document explains how to regression-test this project without taking risks: **offline gates → on-device cases → recording → acceptance**. Daily users only need [INSTALL.md](INSTALL.md); this document is for people who want to reproduce results or continue development.
 
 > Paths like `port/build/...` that appear in this document are test script paths in the author's local development workspace and are not in this repository; to reproduce, write equivalent scripts yourself following the commands in this document.

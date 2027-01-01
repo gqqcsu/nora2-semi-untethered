@@ -594,6 +594,7 @@ function W.attach(M)
 
         return {
             window                 = window_ok,
+            commitResult           = commit_res,
             shape                  = shape_count,
             overlapCount           = overlap_expected,
             expectedWorkers        = expected_workers,
@@ -1103,6 +1104,10 @@ function W.attach(M)
     -- Shared NUL-terminated header installer used by alias, bucket-period, metadata pages, and retirement
     function M.install_address_header(rt, fs, setup, config, campaign_state, desired_bytes, stage_name, log_fn, should_stop, copies)
         local function log(msg) if log_fn then log_fn(msg) end end
+        if campaign_state and campaign_state.copyCommitUnconfirmed == true then
+            return {ok = false, wavesTotal = 0, stepsExpected = 0, stepsCompleted = 0,
+                failureReason = "commit-not-confirmed-latched"}
+        end
         copies = copies or config.COPY_BATCHES or 1
         log(str_format("%s START desired=%s activeReadOffset=%s alias=0x%x",
             stage_name, P.hex(P.bytes_to_str(desired_bytes)),
@@ -1126,6 +1131,10 @@ function W.attach(M)
         local expected_workers = det_shot and #(config.WORKER_IDS or {}) or 13
         local max_step_attempts = det_shot and (config.MAX_COPY_WAVES_PER_STEP or 3)
             or config.MAX_COPY_ATTEMPTS
+        if _G.S2_MAX_COPY_WAVES_PER_STEP ~= nil then
+            local ov = math.floor(tonumber(_G.S2_MAX_COPY_WAVES_PER_STEP) or 0)
+            if ov >= 1 and ov <= 20 then max_step_attempts = ov end
+        end
         -- Phase 2.4: per-attempt proof counters (reference aliasStepsCompleted /
         -- doseWaves / doseFullWaves / canary counters). Returned on every path.
         local counters = M.new_copy_counters()
@@ -1202,6 +1211,16 @@ function W.attach(M)
                     local t_h3 = rt.now_ms()
                     fs.close_reservation_group(group, not wres.releaseWasSent, setup.pktBuf)
                     local t_h4 = rt.now_ms()
+                    -- Commit non-zero leaves dirty data outstanding: rewriting the
+                    -- file for another wave pushes past the save dirty cap and can
+                    -- poison the FS session until reboot (Civ-Autoloader 1.7.5+).
+                    if wres.commitResult ~= nil and wres.commitResult ~= 0 then
+                        log(str_format("  %s step %d wave=%d COMMIT NOT CONFIRMED (0x%x); stopping copy immediately instead of retrying",
+                            stage_name, step_idx, step_attempts, wres.commitResult))
+                        campaign_state.workerStateSafe = wave.workerStateSafe
+                        campaign_state.copyCommitUnconfirmed = true
+                        return finish(false, "commit-not-confirmed")
+                    end
                     if det_shot then
                         log(str_format("%s step=%d wave=%d win=%s shape=%d/%d margin=%s preUsed=%s chg=[%s] rej=[%s] ms=%d(d=%d g=%d w=%d a=%d c=%d) xs=%s tc=0x%x dose=%d/%d mspan=%s",
                             stage_name, step_idx, step_attempts, tostring(wres.window), wres.shape,

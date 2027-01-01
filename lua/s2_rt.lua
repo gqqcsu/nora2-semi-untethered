@@ -1068,6 +1068,7 @@ function R.prepare_kh_workers_and_donor(P, M, env)
         {name = "main.npdm", str = npdm_str},
         {name = "main",      str = ro_main.str}
     }
+    local all_reused = true
     for _, item in ipairs(files_to_stage) do
         local path_s = "/" .. item.name
         local ex = fs.ipc_get_entry_type(dh, path_s, 0x301)
@@ -1081,11 +1082,12 @@ function R.prepare_kh_workers_and_donor(P, M, env)
                 end
                 rt.close_handle(fh)
             end
-            if not reused then
+            if not reused and _G.S2_DONOR_FAST_CACHE ~= true then
                 fs.ipc_delete_file(dh, path_s)
                 fs.ipc_commit(dh)
             end
         end
+        if not reused then all_reused = false end
         if not reused then
             assert(fs.ipc_create_file(dh, path_s, #item.str) == 0, "KH: create donor " .. path_s .. " failed")
             local fh = fs.ipc_open_file(dh, path_s, 3, 0x301)
@@ -1111,7 +1113,11 @@ function R.prepare_kh_workers_and_donor(P, M, env)
             assert(match_ok, "KH: donor " .. path_s .. " readback differs")
         end
     end
-    assert(fs.ipc_commit(dh) == 0, "KH: commit donor failed")
+    if _G.S2_DONOR_FAST_CACHE == true and all_reused then
+        kh_log("donor cache hit: 0 writes, 0 commits (save /main + /main.npdm verified)")
+    else
+        assert(fs.ipc_commit(dh) == 0, "KH: commit donor failed")
+    end
 
     local conv = fs.send_packet(dh, P.domain_control(0, ""), slots.pkt)
     assert(conv.transport == 0 and conv.result == 0, "KH: donor ConvertToDomain failed")
